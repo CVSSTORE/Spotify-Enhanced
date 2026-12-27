@@ -35,7 +35,7 @@ NSString *SGCustomAlbumArtistNameFromPage(UIView *page) {
 }
 
 @interface SGCustomAlbumDS : NSObject <UICollectionViewDataSource, UICollectionViewDelegate>
-@property (nonatomic, weak)   id<UICollectionViewDataSource> original;
+@property (nonatomic, weak)   id<UICollectionViewDataSource, UICollectionViewDelegate> original;
 @property (nonatomic, copy)   NSString *artistURI;
 @property (nonatomic, assign) NSInteger albumSection;
 @property (nonatomic, strong) NSArray<NSDictionary *> *customAlbums;
@@ -102,7 +102,7 @@ NSString *SGCustomAlbumArtistNameFromPage(UIView *page) {
         return;
     }
     if ([self.original respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)])
-        [self.original collectionView:cv didSelectItemAtIndexPath:ip];
+        [(id)self.original collectionView:cv didSelectItemAtIndexPath:ip];
 }
 @end
 
@@ -130,7 +130,7 @@ void SGCustomAlbumInstallForPage(UIView *page, NSString *artistURI) {
         NSInteger sec = detectAlbumSection(cv, cv.dataSource);
         if (sec < 0) return;
         SGCustomAlbumDS *ds = [SGCustomAlbumDS new];
-        ds.original = cv.dataSource;
+        ds.original = (id<UICollectionViewDataSource, UICollectionViewDelegate>)cv.dataSource;
         ds.artistURI = artistURI;
         ds.albumSection = sec;
         cv.dataSource = ds;
