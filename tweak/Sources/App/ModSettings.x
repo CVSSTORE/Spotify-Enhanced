@@ -18,6 +18,7 @@
 #import "Shared/Downloads/Downloads.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/Podcasts/Podcasts.h"
+#import "Shared/CustomAlbums/CustomAlbumsSettings.h"
 #import "App/About/About.h"
 #import "Pages.h"
 #import "Shared/AutoMix/AutoMix.h"
@@ -238,12 +239,16 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *podcasts = pageRow(@"Podcasts", @"mic", ^UIViewController *{ return SGPodcastsSettingsPage(); });
     podcasts.value = ^NSString *{ return SGPodcastsSummary(); };
     podcasts.refreshOn = SGPodcastBlocksDidChangeNotification;
+    SGModRow *customAlbums = pageRow(@"Custom Albums", @"rectangle.stack.badge.plus", ^UIViewController *{ return SGCustomAlbumsSettingsPage(); });
+    customAlbums.value = ^NSString *{ return SGCustomAlbumsSummary(); };
+    customAlbums.refreshOn = SGCustomAlbumsDidChangeNotification;
     NSMutableArray<SGModRow *> *parts = [NSMutableArray arrayWithArray:@[
         pageRow(@"Appearance", @"paintpalette", ^UIViewController *{ return SGAppearanceSettingsPage(); }),
         pageRow(@"Navbar", @"dock.rectangle", ^UIViewController *{ return SGNavbarPage(); }),
         pageRow(@"Player", @"play.circle", ^UIViewController *{ return SGPlayerSettingsPage(); }),
         pageRow(@"Lyrics", @"quote.bubble", ^UIViewController *{ return SGLyricsSettingsPage(); }),
         podcasts,
+        customAlbums,
         downloads,
         pageRow(@"Lock Screen", @"lock.iphone", ^UIViewController *{ return SGLockScreenSettingsPage(); }),
         audioEffects,

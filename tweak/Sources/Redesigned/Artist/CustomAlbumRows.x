@@ -2,20 +2,16 @@
 #import "Redesigned/Artist/Artist.h"
 #import "Shared/CustomAlbums/CustomAlbums.h"
 #import "Shared/CustomAlbums/CustomAlbumDS.h"
-
 %hook _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView
 - (void)layoutSubviews {
     %orig;
-    UIView *page = (UIView *)self;
+    UIView *page=(UIView*)self;
     if (!SGRArtistPageOf(page)) return;
-    NSString *name = SGCustomAlbumArtistNameFromPage(page);
-    if (!name.length) return;
-    NSString *uri = SGCustomAlbumArtistURIForName(name);
-    if (!uri.length) return;
-    SGCustomAlbumInstallForPage(page, uri);
+    NSString *n=SGCustomAlbumArtistNameFromPage(page);
+    if (!n.length) return;
+    NSString *u=SGCustomAlbumArtistURIForName(n);
+    if (!u.length) return;
+    SGCustomAlbumInstallForPage(page, u);
 }
 %end
-
-%ctor {
-    SGRequireClasses(@[@"_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView"]);
-}
+%ctor { SGRequireClasses(@[@"_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView"]); }
