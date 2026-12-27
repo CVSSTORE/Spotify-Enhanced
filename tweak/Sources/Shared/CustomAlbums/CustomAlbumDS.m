@@ -6,20 +6,29 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-static char kArtistTitleKey;
-
-static NSString *trimmed(NSString *s) {
-    return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+// Local lookup — same idea as SGRFindByIdentifier, no Redesigned import (Shared may not import Redesigned).
+static UIView *findByIdentifier(UIView *root, NSString *identifier) {
+    __block UIView *found = nil;
+    SGForEachView(root, ^(UIView *v) {
+        if (found) return;
+        NSString *ident = v.accessibilityIdentifier;
+        if (ident.length &&
+            ([ident isEqualToString:identifier] || [ident containsString:identifier])) {
+            found = v;
+        }
+    });
+    return found;
 }
 
 NSString *SGCustomAlbumArtistNameFromPage(UIView *page) {
-    UIView *title = SGRFindByIdentifier(page, @"CreativeWorkPlatform.Components.UI.TitleRow", &kArtistTitleKey);
+    UIView *title = findByIdentifier(page, @"CreativeWorkPlatform.Components.UI.TitleRow");
     if (!title) return nil;
     __block NSString *found = nil;
     SGForEachView(title, ^(UIView *v) {
         if (found) return;
         if (![v isKindOfClass:UILabel.class]) return;
-        NSString *t = trimmed(((UILabel *)v).text);
+        NSString *t = [(UILabel *)v text];
+        t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (t.length) found = t;
     });
     return found;
