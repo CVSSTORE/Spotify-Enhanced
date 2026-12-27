@@ -52,6 +52,12 @@ static NSString *SGNowPlayingArtistName(void) {
     return s.track.artistName;
 }
 
+// Declared before the list page, which pushes it.
+@interface SGCustomAlbumEditorController : SGPage <PHPickerViewControllerDelegate>
+- (instancetype)initWithNewAlbum:(NSMutableDictionary *)album;
+- (instancetype)initWithAlbum:(NSDictionary *)album;
+@end
+
 #pragma mark - list page
 
 @interface SGCustomAlbumsPageController : SGPage
@@ -131,10 +137,6 @@ static NSString *SGNowPlayingArtistName(void) {
 
 #pragma mark - editor
 
-@interface SGCustomAlbumEditorController : SGPage <PHPickerViewControllerDelegate>
-- (instancetype)initWithNewAlbum:(NSMutableDictionary *)album;
-- (instancetype)initWithAlbum:(NSDictionary *)album;
-@end
 @implementation SGCustomAlbumEditorController {
     NSMutableDictionary *_album;
     NSDictionary *_original;
@@ -177,7 +179,7 @@ static NSString *SGNowPlayingArtistName(void) {
             case 0: SGFillCell(cell, _album[SGCustomAlbumTitle], @"Title", nil, nil); break;
             case 1: SGFillCell(cell, _album[SGCustomAlbumArtistName], @"Artist name", nil, nil); break;
             case 2: SGFillCell(cell, SGCustomAlbumDateText(_album), @"Release date (2024 or 2024-05-01)", nil, nil); break;
-            default: SGFillCell(cell, @"Cover art", _album[SGCustomAlbumCoverPath].length ? @"Tap to change" : @"Tap to choose", nil, @"photo"); break;
+            default: SGFillCell(cell, @"Cover art", [_album[SGCustomAlbumCoverPath] length] ? @"Tap to change" : @"Tap to choose", nil, @"photo"); break;
         }
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (p.section == 1) {
@@ -264,8 +266,10 @@ static NSString *SGNowPlayingArtistName(void) {
     [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> o, NSError *e) {
         if (![o isKindOfClass:UIImage.class]) return;
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *path = [weak saveCover:(UIImage *)o];
-            if (path) { weak->_album[SGCustomAlbumCoverPath]=path; [weak.tableView reloadData]; }
+            __typeof__(self) strong = weak;
+            if (!strong) return;
+            NSString *path = [strong saveCover:(UIImage *)o];
+            if (path) { strong->_album[SGCustomAlbumCoverPath]=path; [strong.tableView reloadData]; }
         });
     }];
 }
