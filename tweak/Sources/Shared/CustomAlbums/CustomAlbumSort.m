@@ -1,3 +1,4 @@
+#import <objc/message.h>
 #import "CustomAlbumSort.h"
 #import "CustomAlbums.h"
 #import "CustomAlbumProxy.h"
