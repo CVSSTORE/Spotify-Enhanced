@@ -52,8 +52,11 @@ jobs:
             *) echo "::error::Not an IPA"; exit 1 ;;
           esac
 
-      - name: Build
-        run: make release
+      - name: Build (verbose)
+        run: |
+          set -x
+          make release
+        shell: bash
 
       - name: Rename output to "Spotify Enhanced.ipa"
         run: |
