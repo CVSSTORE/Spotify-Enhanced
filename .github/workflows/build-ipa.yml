@@ -1,10 +1,10 @@
-name: Build IPA from your own Spotify IPA
+name: Build Spotify Enhanced IPA
 
 on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: "Direct link to a decrypted Spotify IPA (leave as is for the archive.org 9.1.78 build, or paste a link to your own version)"
+        description: "Direct link to a decrypted Spotify IPA"
         required: false
         default: "https://archive.org/download/com.spotify.client_9.1.78_und3fined_202609/com.spotify.client_9.1.78_und3fined.ipa"
         type: string
@@ -14,12 +14,23 @@ on:
         type: choice
         options: [artifacts, filebin, both]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   THEOS: ${{ github.workspace }}/theos
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  DEFAULT_IPA_URL: "https://archive.org/download/com.spotify.client_9.1.78_und3fined_202609/com.spotify.client_9.1.78_und3fined.ipa"
 
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: levibostian/action-hide-sensitive-inputs@v1
@@ -27,48 +38,66 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - uses: actions/checkout@v5
+      - name: Work out cache keys
+        id: keys
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          set -euo pipefail
+          url="${IPA_URL:-$DEFAULT_IPA_URL}"
+          echo "ipa=$(printf '%s' "$url" | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "theos=$(git ls-remote https://github.com/theos/theos HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Theos
+        id: theos
+        uses: actions/cache@v5
         with:
-          repository: theos/theos
           path: theos
-          submodules: recursive
+          key: theos-${{ runner.os }}-${{ steps.keys.outputs.theos }}
+
+      - name: Cache IPA
+        id: ipa
+        uses: actions/cache@v5
+        with:
+          path: ipa/spotify.ipa
+          key: ipa-${{ steps.keys.outputs.ipa }}
+
+      - name: Cache flag table
+        uses: actions/cache@v5
+        with:
+          path: tweak/Sources/Shared/Flags/SGFlagList.m
+          key: flags-${{ steps.keys.outputs.ipa }}-${{ hashFiles('scripts/extract-flags.py') }}
+
+      - name: Fetch Theos
+        if: steps.theos.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos "$THEOS"
 
       - name: Install tools
         run: |
+          set -euo pipefail
           brew install make dpkg ldid
           python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
 
       - name: Download IPA
-        run: |
-          set -e
-          mkdir -p ipa
-          URL="${{ inputs.ipa_url }}"
-          if [ -z "$URL" ]; then
-            URL="https://archive.org/download/com.spotify.client_9.1.78_und3fined_202609/com.spotify.client_9.1.78_und3fined.ipa"
-          fi
-          curl -fsSL --retry 3 "$URL" -o ipa/spotify.ipa
-          case "$(file --mime-type -b ipa/spotify.ipa)" in
-            application/zip|application/x-ios-app) ;;
-            *) echo "::error::Not an IPA"; exit 1 ;;
-          esac
-
-      - name: Build (verbose)
-        run: |
-          set -x
-          make release
-        shell: bash
-
-      - name: Rename output to "Spotify Enhanced.ipa"
+        if: steps.ipa.outputs.cache-hit != 'true'
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
         run: |
           set -euo pipefail
+          mkdir -p ipa
+          curl -fsSL --retry 3 "${IPA_URL:-$DEFAULT_IPA_URL}" -o ipa/spotify.ipa
+          case "$(file --mime-type -b ipa/spotify.ipa)" in
+            application/zip|application/x-ios-app) ;;
+            *) echo "::error::Not an IPA"; rm ipa/spotify.ipa; exit 1 ;;
+          esac
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          make release IPA=ipa/spotify.ipa
           built=$(find out -maxdepth 1 -type f -name '*.ipa' | head -1)
-          if [ -z "$built" ]; then
-            echo "::error::No IPA produced in out/"
-            ls -la out/ || true
-            exit 1
-          fi
+          [ -n "$built" ] || { echo "::error::No IPA produced in out/"; exit 1; }
           mv "$built" "out/Spotify Enhanced.ipa"
-          ls -la "out/Spotify Enhanced.ipa"
 
       - uses: actions/upload-artifact@v5
         if: inputs.upload_method != 'filebin'
@@ -76,17 +105,13 @@ jobs:
           name: Spotify Enhanced
           path: "out/Spotify Enhanced.ipa"
           if-no-files-found: error
+          compression-level: 0
 
       - name: Upload to filebin.net
         if: inputs.upload_method != 'artifacts'
         run: |
           set -euo pipefail
-          BIN="spotifyglass-${{ github.run_id }}"
-          FILE="out/Spotify Enhanced.ipa"
-          URL_NAME="Spotify%20Enhanced.ipa"
-          echo "### filebin.net download" >> "$GITHUB_STEP_SUMMARY"
+          url="https://filebin.net/spotifyglass-${{ github.run_id }}/Spotify%20Enhanced.ipa"
           curl -fsS -X POST -H "Content-Type: application/octet-stream" \
-            --data-binary "@${FILE}" \
-            "https://filebin.net/${BIN}/${URL_NAME}" >/dev/null
-          echo "- https://filebin.net/${BIN}/${URL_NAME}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- _filebin deletes bins after a few days of inactivity, download promptly._" >> "$GITHUB_STEP_SUMMARY"
+            --data-binary "@out/Spotify Enhanced.ipa" "$url" >/dev/null
+          echo "### Download: $url" >> "$GITHUB_STEP_SUMMARY"

@@ -1,11 +1,11 @@
 #import "Core/SGCore.h"
-#import "Redesigned/Kit/SGRKit.h"
-#import "Redesigned/Artist/Artist.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
 #import "CustomAlbums.h"
 #import "CustomAlbumDS.h"
 #import "CustomAlbumSort.h"
 
-static char kContextKey;
+static char kContextKey, kDelegateKey;
 static NSMutableDictionary<NSString *, NSString *> *gNameToURI;
 
 static NSString *trimmed(NSString *t){ NSString *c=[t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; return c.length?c:nil; }
@@ -14,7 +14,7 @@ static NSString *artistURIFromResponder(UIResponder *resp){
     for (UIResponder *r = resp; r; r = r.nextResponder) {
         if (![r isKindOfClass:UIViewController.class]) continue;
         if (![r respondsToSelector:NSSelectorFromString(@"spt_pageURI")]) continue;
-        id uri = [(id)r performSelector:NSSelectorFromString(@"spt_pageURI")];
+        id uri = ((id(*)(id, SEL))objc_msgSend)(r, NSSelectorFromString(@"spt_pageURI"));
         NSString *s = [uri isKindOfClass:NSURL.class] ? [(NSURL*)uri absoluteString] : ([uri isKindOfClass:NSString.class] ? (NSString*)uri : nil);
         if ([s hasPrefix:@"spotify:artist:"]) return s;
     }
@@ -178,7 +178,8 @@ void SGCustomAlbumInstallForPage(UIView *page, NSString *uri){
 
     NSMutableArray<NSNumber*> *years = [NSMutableArray array];
     for (NSInteger i = 0; i < n; i++) {
-        UICollectionViewCell *c = [origDS collectionView:list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:sec]];
+        // Only cells already on screen: asking the data source for one outside its own layout pass can crash.
+        UICollectionViewCell *c = [list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:sec]];
         [years addObject:@(c ? yearFromOfficialCell(c) : 0)];
     }
 
@@ -201,6 +202,9 @@ void SGCustomAlbumInstallForPage(UIView *page, NSString *uri){
     SGCustomAlbumDelegateProxy *d = [SGCustomAlbumDelegateProxy new];
     d.original = list.delegate; d.list = list; d.dataProxy = p;
     list.delegate = d;
+    // The list holds its delegate weakly, so the proxy has to be kept alive here.
+    objc_setAssociatedObject(list, &kDelegateKey, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     objc_setAssociatedObject(list, &kContextKey, p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [list reloadData];
 }

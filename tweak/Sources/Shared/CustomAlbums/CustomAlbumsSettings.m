@@ -7,6 +7,7 @@
 #import "CustomAlbums.h"
 #import "CustomAlbumsSettings.h"
 #import "CustomAlbumDS.h"
+#import "Shared/Player/PlayerState.h"
 
 static NSDictionary *SGNowPlayingTrack(void){
     NSDictionary *np=MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo; if(!np) return nil;
@@ -14,7 +15,7 @@ static NSDictionary *SGNowPlayingTrack(void){
     return @{SGCustomTrackURI:@"",SGCustomTrackTitle:t,SGCustomTrackSubtitle:a,SGCustomTrackDuration:np[MPMediaItemPropertyPlaybackDuration]?:@0,SGCustomTrackIsEpisode:@NO};
 }
 static NSString *SGNowPlayingArtistName(void){ return MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo[MPMediaItemPropertyArtist]; }
-static NSString *SGNowPlayingArtistURI(void){ return SGCustomAlbumArtistURIForName(SGNowPlayingArtistName()); }
+static NSString *SGNowPlayingArtistURI(void){ return SGURIString(SGPlayerState().track.artistURI) ?: SGCustomAlbumArtistURIForName(SGNowPlayingArtistName()); }
 
 @interface SGCustomAlbumsPageController : SGPage
 @end

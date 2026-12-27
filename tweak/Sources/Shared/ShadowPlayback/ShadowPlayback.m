@@ -42,3 +42,4 @@ NSDictionary *SGShadowCurrentMapping(void){ return _current; }
 double SGShadowLocalPosition(void){ return _local?CMTimeGetSeconds(_local.currentTime):0; }
 double SGShadowLocalDuration(void){ return _local&&_local.currentItem?CMTimeGetSeconds(_local.currentItem.duration):0; }
 BOOL SGShadowIsPlaying(void){ return _local && _local.rate>0; }
+BOOL SGShadowIsActive(void){ return _current!=nil; }

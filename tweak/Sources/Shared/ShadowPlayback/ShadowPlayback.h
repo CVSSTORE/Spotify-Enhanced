@@ -17,4 +17,5 @@ NSDictionary *SGShadowCurrentMapping(void);
 double SGShadowLocalPosition(void);
 double SGShadowLocalDuration(void);
 BOOL SGShadowIsPlaying(void);
+BOOL SGShadowIsActive(void);
 void SGShadowSnapshotNowPlaying(NSDictionary *info);

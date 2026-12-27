@@ -19,6 +19,7 @@
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/Podcasts/Podcasts.h"
 #import "Shared/CustomAlbums/CustomAlbumsSettings.h"
+#import "Shared/CustomAlbums/CustomAlbums.h"
 #import "App/About/About.h"
 #import "Pages.h"
 #import "Shared/AutoMix/AutoMix.h"
