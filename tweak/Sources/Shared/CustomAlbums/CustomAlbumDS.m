@@ -1,139 +1,319 @@
 #import "Core/SGCore.h"
-#import "Shared/CustomAlbums/CustomAlbums.h"
-#import "CustomAlbumSort.h"
-#import "CustomAlbumProxy.h"
-#import "CustomAlbumDS.h"
+#import "Settings/SGPage.h"
+#import "Settings/SGPageStyle.h"
+#import "Settings/SGModPage.h"
+#import "Shared/Player/PlayerState.h"
+#import "Headers/SPTPlayer.h"
+#import "CustomAlbums.h"
+#import "CustomAlbumsSettings.h"
+#import <PhotosUI/PhotosUI.h>
 #import <objc/message.h>
-#import <objc/runtime.h>
 
-// Local lookup — same idea as SGRFindByIdentifier, no Redesigned import (Shared may not import Redesigned).
-static UIView *findByIdentifier(UIView *root, NSString *identifier) {
-    __block UIView *found = nil;
-    SGForEachView(root, ^(UIView *v) {
-        if (found) return;
-        NSString *ident = v.accessibilityIdentifier;
-        if (ident.length &&
-            ([ident isEqualToString:identifier] || [ident containsString:identifier])) {
-            found = v;
+static NSString *const kCoversFolder = @"customAlbumCovers";
+
+// Read the now-playing track via SPTPlayer.
+static id SGFindPlayerForSettings(void) {
+    for (NSString *clsName in @[@"SPTPlayerImpl", @"SPTPlayer", @"SPTPlayerV2"]) {
+        Class cls = NSClassFromString(clsName);
+        if (!cls) continue;
+        for (NSString *selName in @[@"sharedPlayer", @"shared", @"player", @"defaultPlayer", @"sharedInstance"]) {
+            SEL sel = NSSelectorFromString(selName);
+            if ([cls respondsToSelector:sel]) {
+                id p = ((id(*)(id, SEL))objc_msgSend)(cls, sel);
+                if (p) return p;
+            }
         }
-    });
-    return found;
+    }
+    return nil;
+}
+static SPTPlayerState *SGNowState(void) {
+    id p = SGFindPlayerForSettings();
+    if (!p || ![p respondsToSelector:@selector(state)]) return nil;
+    return ((SPTPlayerState*(*)(id,SEL))objc_msgSend)(p, @selector(state));
+}
+static NSDictionary *SGNowPlayingTrack(void) {
+    SPTPlayerState *s = SGNowState();
+    if (!s || !s.track) return nil;
+    return @{
+        SGCustomTrackURI: [s.track.URI description] ?: @"",
+        SGCustomTrackTitle: s.track.trackTitle ?: @"",
+        SGCustomTrackSubtitle: s.track.artistName ?: @"",
+        SGCustomTrackDuration: @(s.duration),
+        SGCustomTrackIsEpisode: @([[s.track.URI description] containsString:@"episode"]),
+    };
+}
+static NSString *SGNowPlayingArtistURI(void) {
+    SPTPlayerState *s = SGNowState();
+    if (!s || !s.track) return nil;
+    return [s.track.artistURI description];
+}
+static NSString *SGNowPlayingArtistName(void) {
+    SPTPlayerState *s = SGNowState();
+    return s.track.artistName;
 }
 
-NSString *SGCustomAlbumArtistNameFromPage(UIView *page) {
-    UIView *title = findByIdentifier(page, @"CreativeWorkPlatform.Components.UI.TitleRow");
-    if (!title) return nil;
-    __block NSString *found = nil;
-    SGForEachView(title, ^(UIView *v) {
-        if (found) return;
-        if (![v isKindOfClass:UILabel.class]) return;
-        NSString *t = [(UILabel *)v text];
-        t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (t.length) found = t;
-    });
-    return found;
-}
+#pragma mark - forward declaration
 
-@interface SGCustomAlbumDS : NSObject <UICollectionViewDataSource, UICollectionViewDelegate>
-@property (nonatomic, weak)   id<UICollectionViewDataSource, UICollectionViewDelegate> original;
-@property (nonatomic, copy)   NSString *artistURI;
-@property (nonatomic, assign) NSInteger albumSection;
-@property (nonatomic, strong) NSArray<NSDictionary *> *customAlbums;
+// Declared here so the list controller can push it before its full @interface appears below.
+@interface SGCustomAlbumEditorController : SGPage
+- (instancetype)initWithNewAlbum:(NSMutableDictionary *)album;
+- (instancetype)initWithAlbum:(NSDictionary *)album;
 @end
 
-@implementation SGCustomAlbumDS
+#pragma mark - list page
 
-- (NSArray<NSDictionary *> *)customAlbums {
-    if (!_customAlbums) {
-        NSMutableArray *locked = [NSMutableArray array];
-        for (NSDictionary *a in SGCustomAlbumsForArtist(self.artistURI))
-            if ([a[SGCustomAlbumLocked] boolValue]) [locked addObject:a];
-        _customAlbums = locked;
-    }
-    return _customAlbums;
+@interface SGCustomAlbumsPageController : SGPage
+@end
+@implementation SGCustomAlbumsPageController {
+    NSArray<NSDictionary *> *_albums;
 }
+- (instancetype)init {
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+        self.title = @"Custom albums";
+        _albums = SGCustomAlbums();
+    }
+    return self;
+}
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; SGInsetForBars(self.tableView); }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reload)
+        name:SGCustomAlbumsDidChangeNotification object:nil];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+- (void)reload { _albums = SGCustomAlbums(); [self.tableView reloadData]; }
 
-- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)cv {
-    if ([self.original respondsToSelector:@selector(numberOfSectionsInCollectionView:)])
-        return [self.original numberOfSectionsInCollectionView:cv];
-    return 1;
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+    return s == 1 ? MAX((NSInteger)_albums.count, 1) : 1;
 }
-- (NSInteger)collectionView:(UICollectionView *)cv numberOfItemsInSection:(NSInteger)section {
-    NSInteger n = [self.original collectionView:cv numberOfItemsInSection:section];
-    if (section == self.albumSection) return n + (NSInteger)self.customAlbums.count;
-    return n;
+- (UIView *)tableView:(UITableView *)t viewForHeaderInSection:(NSInteger)s {
+    return s == 1 ? SGSectionHeader(t, @"Albums") : nil;
 }
-- (UICollectionViewCell *)collectionView:(UICollectionView *)cv cellForItemAtIndexPath:(NSIndexPath *)ip {
-    NSInteger official = [self.original collectionView:cv numberOfItemsInSection:ip.section];
-    if (ip.section == self.albumSection && ip.item >= official) {
-        return [self makeCustomCell:cv indexPath:ip album:self.customAlbums[ip.item - official]];
-    }
-    return [self.original collectionView:cv cellForItemAtIndexPath:ip];
+- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s {
+    return s == 1 ? SGSectionHeaderHeight : SGSectionGap;
 }
-
-- (UICollectionViewCell *)makeCustomCell:(UICollectionView *)cv indexPath:(NSIndexPath *)ip album:(NSDictionary *)album {
-    static NSString *const kFallbackID = @"SGCustomAlbumCell";
-    UICollectionViewCell *cell = nil;
-    for (NSString *rid in @[@"Album", @"albumCell", @"AlbumCardCell", @"ReleaseCell", @"AlbumCell"]) {
-        cell = [cv dequeueReusableCellWithReuseIdentifier:rid forIndexPath:ip];
-        if (cell) break;
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
+    UITableViewCell *cell = SGDequeueCell(t, @"customAlbum");
+    if (p.section == 0) {
+        SGFillCell(cell, @"New album for the artist playing now…", nil, nil, @"plus.circle");
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
     }
-    if (!cell) cell = [cv dequeueReusableCellWithReuseIdentifier:kFallbackID forIndexPath:ip];
-    if (!cell) cell = [[UICollectionViewCell alloc] initWithFrame:CGRectZero];
-
-    SGCustomAlbumProxy *proxy = [[SGCustomAlbumProxy alloc] initWithAlbum:album];
-    for (NSString *selName in @[@"configureWithModel:", @"configure:", @"setModel:", @"bindWithModel:"]) {
-        SEL sel = NSSelectorFromString(selName);
-        if ([cell respondsToSelector:sel]) {
-            ((void(*)(id,SEL,id))objc_msgSend)(cell, sel, proxy);
-            break;
-        }
-    }
-    cell.accessibilityLabel = album[SGCustomAlbumTitle] ?: @"";
+    if (!_albums.count) { SGFillCell(cell, @"No albums yet", nil, SGGrey(), nil); return cell; }
+    NSDictionary *a = _albums[(NSUInteger)p.row];
+    NSString *sub = [NSString stringWithFormat:@"%@ · %@ · %lu tracks",
+                     a[SGCustomAlbumArtistName], SGCustomAlbumDateText(a),
+                     (unsigned long)[a[SGCustomAlbumTracks] count]];
+    SGFillCell(cell, a[SGCustomAlbumTitle], sub, nil,
+               [a[SGCustomAlbumLocked] boolValue] ? @"lock.fill" : nil);
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
-
-- (void)collectionView:(UICollectionView *)cv didSelectItemAtIndexPath:(NSIndexPath *)ip {
-    NSInteger official = [self.original collectionView:cv numberOfItemsInSection:ip.section];
-    if (ip.section == self.albumSection && ip.item >= official) {
-        NSDictionary *album = self.customAlbums[ip.item - official];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"SGCustomAlbumTapped"
-            object:nil userInfo:@{@"album": album}];
-        return;
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)p {
+    return p.section == 1 && _albums.count > 0;
+}
+- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)s forRowAtIndexPath:(NSIndexPath *)p {
+    if (s != UITableViewCellEditingStyleDelete) return;
+    SGCustomAlbumRemove(_albums[(NSUInteger)p.row]); [self reload];
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p {
+    [t deselectRowAtIndexPath:p animated:YES];
+    if (p.section == 0) {
+        NSString *uri = SGNowPlayingArtistURI();
+        if (!uri) return;
+        NSMutableDictionary *album = SGCustomAlbumNew(uri, SGNowPlayingArtistName());
+        NSDictionary *track = SGNowPlayingTrack();
+        if (track) album[SGCustomAlbumTracks] = @[track];
+        [self.navigationController pushViewController:
+            [[SGCustomAlbumEditorController alloc] initWithNewAlbum:album] animated:YES];
+    } else if (_albums.count) {
+        [self.navigationController pushViewController:
+            [[SGCustomAlbumEditorController alloc] initWithAlbum:_albums[(NSUInteger)p.row]] animated:YES];
     }
-    if ([self.original respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)])
-        [(id)self.original collectionView:cv didSelectItemAtIndexPath:ip];
 }
 @end
 
-static NSInteger detectAlbumSection(UICollectionView *cv, id<UICollectionViewDataSource> ds) {
-    NSInteger sections = [ds respondsToSelector:@selector(numberOfSectionsInCollectionView:)]
-        ? [ds numberOfSectionsInCollectionView:cv] : 1;
-    for (NSInteger s = 0; s < sections; s++) {
-        NSInteger items = [ds collectionView:cv numberOfItemsInSection:s];
-        if (items == 0) continue;
-        NSIndexPath *ip = [NSIndexPath indexPathForItem:0 inSection:s];
-        UICollectionViewLayoutAttributes *a =
-            [cv.collectionViewLayout layoutAttributesForItemAtIndexPath:ip];
-        if (!a) continue;
-        if (a.size.width > 100 && fabs(a.size.width - a.size.height) < 30) return s;
-    }
-    return -1;
-}
+#pragma mark - editor
 
-void SGCustomAlbumInstallForPage(UIView *page, NSString *artistURI) {
-    if (!artistURI.length) return;
-    SGForEachView(page, ^(UIView *v) {
-        if (![v isKindOfClass:UICollectionView.class]) return;
-        UICollectionView *cv = (UICollectionView *)v;
-        if (!cv.dataSource || [cv.dataSource isKindOfClass:SGCustomAlbumDS.class]) return;
-        NSInteger sec = detectAlbumSection(cv, cv.dataSource);
-        if (sec < 0) return;
-        SGCustomAlbumDS *ds = [SGCustomAlbumDS new];
-        ds.original = (id<UICollectionViewDataSource, UICollectionViewDelegate>)cv.dataSource;
-        ds.artistURI = artistURI;
-        ds.albumSection = sec;
-        cv.dataSource = ds;
-        [cv reloadData];
-    });
+@interface SGCustomAlbumEditorController : SGPage <PHPickerViewControllerDelegate>
+@end
+@implementation SGCustomAlbumEditorController {
+    NSMutableDictionary *_album;
+    NSDictionary *_original;
+}
+- (instancetype)initWithNewAlbum:(NSMutableDictionary *)album {
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+        self.title = @"New album"; _album = [album mutableCopy]; _original = nil;
+    }
+    return self;
+}
+- (instancetype)initWithAlbum:(NSDictionary *)album {
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+        self.title = @"Edit album"; _album = [album mutableCopy]; _original = album;
+    }
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Save"
+        style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+}
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; SGInsetForBars(self.tableView); }
+- (NSArray<NSDictionary *> *)tracks { return _album[SGCustomAlbumTracks] ?: @[]; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+    switch (s) { case 0: return 4; case 1: return 1; case 2: return MAX((NSInteger)[self tracks].count, 1); default: return 1; }
+}
+- (UIView *)tableView:(UITableView *)t viewForHeaderInSection:(NSInteger)s {
+    if (s == 0) return SGSectionHeader(t, @"Details");
+    if (s == 1) return SGSectionHeader(t, @"Add");
+    if (s == 2) return SGSectionHeader(t, @"Tracks");
+    return SGSectionHeader(t, @"Visibility");
+}
+- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return SGSectionHeaderHeight; }
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
+    UITableViewCell *cell = SGDequeueCell(t, @"customAlbumEdit");
+    if (p.section == 0) {
+        switch (p.row) {
+            case 0: SGFillCell(cell, _album[SGCustomAlbumTitle], @"Title", nil, nil); break;
+            case 1: SGFillCell(cell, _album[SGCustomAlbumArtistName], @"Artist name", nil, nil); break;
+            case 2: SGFillCell(cell, SGCustomAlbumDateText(_album), @"Release date (2024 or 2024-05-01)", nil, nil); break;
+            default: {
+                NSString *coverPath = _album[SGCustomAlbumCoverPath];
+                BOOL hasCover = [coverPath isKindOfClass:NSString.class] && coverPath.length > 0;
+                SGFillCell(cell, @"Cover art", hasCover ? @"Tap to change" : @"Tap to choose", nil, @"photo");
+            } break;
+        }
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (p.section == 1) {
+        SGFillCell(cell, @"Add track playing now", nil, nil, @"plus.circle");
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (p.section == 2) {
+        NSArray *tracks = [self tracks];
+        if (!tracks.count) { SGFillCell(cell, @"No tracks yet", nil, SGGrey(), nil); return cell; }
+        NSDictionary *tr = tracks[(NSUInteger)p.row];
+        SGFillCell(cell, tr[SGCustomTrackTitle], tr[SGCustomTrackSubtitle], nil, nil);
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else {
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = [_album[SGCustomAlbumLocked] boolValue];
+        [sw addTarget:self action:@selector(lockChanged:) forControlEvents:UIControlEventValueChanged];
+        SGFillCell(cell, @"Locked", @"Shows as an album on the artist page", nil, nil);
+        cell.accessoryView = sw;
+    }
+    return cell;
+}
+- (void)lockChanged:(UISwitch *)sw { _album[SGCustomAlbumLocked] = @(sw.isOn); }
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)p {
+    return p.section == 2 && [self tracks].count > 0;
+}
+- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p {
+    return p.section == 2 && [self tracks].count > 1;
+}
+- (UITableViewCellEditingStyle)tableView:(UITableView *)t editingStyleForRowAtIndexPath:(NSIndexPath *)p {
+    return p.section == 2 ? UITableViewCellEditingStyleDelete : UITableViewCellEditingStyleNone;
+}
+- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)s forRowAtIndexPath:(NSIndexPath *)p {
+    if (s != UITableViewCellEditingStyleDelete) return;
+    NSMutableArray *tracks = [[self tracks] mutableCopy];
+    [tracks removeObjectAtIndex:(NSUInteger)p.row];
+    _album[SGCustomAlbumTracks] = tracks; [t reloadData];
+}
+- (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
+    NSMutableArray *tracks = [[self tracks] mutableCopy];
+    id item = tracks[(NSUInteger)from.row];
+    [tracks removeObjectAtIndex:(NSUInteger)from.row];
+    [tracks insertObject:item atIndex:(NSUInteger)to.row];
+    _album[SGCustomAlbumTracks] = tracks;
+}
+- (void)textAlertTitle:(NSString *)t initial:(NSString *)i onSave:(void(^)(NSString *))cb {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:t message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.text = i; f.clearButtonMode = UITextFieldViewModeWhileEditing; }];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSString *s = [a.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        cb(s);
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p {
+    [t deselectRowAtIndexPath:p animated:YES];
+    if (p.section == 0) {
+        if (p.row == 0) [self textAlertTitle:@"Album title" initial:_album[SGCustomAlbumTitle] onSave:^(NSString *x){ _album[SGCustomAlbumTitle]=x; [t reloadData]; }];
+        else if (p.row == 1) [self textAlertTitle:@"Artist name" initial:_album[SGCustomAlbumArtistName] onSave:^(NSString *x){ _album[SGCustomAlbumArtistName]=x; [t reloadData]; }];
+        else if (p.row == 2) [self textAlertTitle:@"Release date" initial:SGCustomAlbumDateText(_album) onSave:^(NSString *x){
+            _album[SGCustomAlbumReleaseDate]=x;
+            _album[SGCustomAlbumYear]=@([x substringToIndex:MIN(4,x.length)].integerValue);
+            [t reloadData];
+        }];
+        else [self pickCover];
+    } else if (p.section == 1) {
+        NSDictionary *track = SGNowPlayingTrack();
+        if (track) { NSMutableArray *a = [[self tracks] mutableCopy]; [a addObject:track]; _album[SGCustomAlbumTracks]=a; [t reloadData]; }
+    }
+}
+- (void)pickCover {
+    PHPickerConfiguration *cfg = [PHPickerConfiguration new];
+    cfg.filter = PHPickerFilter.imagesFilter; cfg.selectionLimit = 1;
+    PHPickerViewController *pk = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    pk.delegate = self; [self presentViewController:pk animated:YES completion:nil];
+}
+- (void)picker:(PHPickerViewController *)pk didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [pk dismissViewControllerAnimated:YES completion:nil];
+    if (!results.count) return;
+    NSItemProvider *prov = results[0].itemProvider;
+    if (![prov canLoadObjectOfClass:UIImage.class]) return;
+    __weak typeof(self) weakSelf = self;
+    [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> o, NSError *e) {
+        if (![o isKindOfClass:UIImage.class]) return;
+        UIImage *image = (UIImage *)o;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGCustomAlbumEditorController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            NSString *path = [strongSelf saveCover:image];
+            if (path) {
+                strongSelf->_album[SGCustomAlbumCoverPath] = path;
+                [strongSelf.tableView reloadData];
+            }
+        });
+    }];
+}
+- (NSString *)saveCover:(UIImage *)image {
+    NSData *d = UIImageJPEGRepresentation(image, 0.9); if (!d) return nil;
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject
+                     stringByAppendingPathComponent:kCoversFolder];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *path = [dir stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".jpg"]];
+    return [d writeToFile:path atomically:YES] ? path : nil;
+}
+- (void)save {
+    NSString *title = [_album[SGCustomAlbumTitle] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!title.length) return;
+    if (![self tracks].count) return;
+    NSMutableDictionary *final = [_album mutableCopy];
+    final[SGCustomAlbumTitle] = title;
+    if (_original) SGCustomAlbumReplace(_original, final); else SGCustomAlbumAdd(final);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+@end
+
+UIViewController *SGCustomAlbumsPage(void) { return [SGCustomAlbumsPageController new]; }
+NSString *SGCustomAlbumsSummary(void) {
+    NSUInteger c = SGCustomAlbums().count;
+    return c ? [NSString stringWithFormat:@"%lu albums", (unsigned long)c] : @"Off";
+}
+UIViewController *SGCustomAlbumsSettingsPage(void) {
+    SGModRow *albums = SGPageRow(@"Custom albums", ^UIViewController *{ return SGCustomAlbumsPage(); });
+    albums.value = ^NSString *{ return SGCustomAlbumsSummary(); };
+    albums.refreshOn = SGCustomAlbumsDidChangeNotification;
+    NSArray<SGModSection *> *sections = @[
+        SGNotedSection(@"Albums", @[SGWithSymbol(albums, @"rectangle.stack.badge.plus")],
+            @"Play an artist's song, then open Custom albums to build one. Locked makes it show as an album on the artist page."),
+    ];
+    return [[SGModPage alloc] initWithTitle:@"Custom Albums" intro:nil sections:sections footer:nil];
 }
