@@ -2,6 +2,7 @@
 #import "ShadowPlayback.h"
 #import "LocalPlaybackCredit.h"
 #import "Shared/ListeningStats/SGPlayLog.h"
+#import "Shared/ListeningStats/ListeningStats.h"
 
 static double _credited;
 static NSTimer *_timer;
