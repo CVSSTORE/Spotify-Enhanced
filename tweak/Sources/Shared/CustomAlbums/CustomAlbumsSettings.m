@@ -3,6 +3,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Settings/SGModPage.h"
 #import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import "CustomAlbums.h"
 #import "CustomAlbumsSettings.h"
@@ -52,7 +53,7 @@ static NSString *SGNowPlayingArtistURI(void){ return SGURIString(SGPlayerState()
 }
 @end
 
-@implementation SGCustomAlbumEditorController { NSMutableDictionary *_album; NSDictionary *_orig; }
+@implementation SGCustomAlbumEditorController { NSMutableDictionary *_album; NSDictionary *_orig; NSInteger _pickingRow; }
 - (instancetype)initWithNewAlbum:(NSMutableDictionary*)a { if((self=[super initWithStyle:UITableViewStyleInsetGrouped])){ self.title=@"New album"; _album=[a mutableCopy]; } return self; }
 - (instancetype)initWithAlbum:(NSDictionary*)a { if((self=[super initWithStyle:UITableViewStyleInsetGrouped])){ self.title=@"Edit album"; _album=[a mutableCopy]; _orig=a; } return self; }
 - (void)viewDidLoad { [super viewDidLoad]; self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStyleDone target:self action:@selector(save)]; }
@@ -73,7 +74,7 @@ static NSString *SGNowPlayingArtistURI(void){ return SGURIString(SGPlayerState()
         }
         c.selectionStyle=UITableViewCellSelectionStyleDefault;
     } else if(p.section==1){ SGFillCell(c,@"Add track playing now",nil,nil,@"plus.circle"); c.selectionStyle=UITableViewCellSelectionStyleDefault; }
-    else if(p.section==2){ NSArray *tr=[self tracks]; if(!tr.count){ SGFillCell(c,@"No tracks yet",nil,SGGrey(),nil); return c; } NSDictionary *r=tr[(NSUInteger)p.row]; SGFillCell(c,r[SGCustomTrackTitle],r[SGCustomTrackSubtitle],nil,nil); c.selectionStyle=UITableViewCellSelectionStyleDefault; }
+    else if(p.section==2){ NSArray *tr=[self tracks]; if(!tr.count){ SGFillCell(c,@"No tracks yet",nil,SGGrey(),nil); return c; } NSDictionary *r=tr[(NSUInteger)p.row]; NSString *local=r[SGCustomTrackLocalPath]; SGFillCell(c,r[SGCustomTrackTitle],local.length?[@"Local: " stringByAppendingString:local.lastPathComponent]:@"No local file (tap to pick)",nil,local.length?@"checkmark.circle.fill":@"plus.circle"); c.selectionStyle=UITableViewCellSelectionStyleDefault; }
     else { UISwitch *sw=[UISwitch new]; sw.on=[_album[SGCustomAlbumLocked] boolValue]; [sw addTarget:self action:@selector(lockChanged:) forControlEvents:UIControlEventValueChanged]; SGFillCell(c,@"Locked",@"Shows as an album on the artist page",nil,nil); c.accessoryView=sw; }
     return c;
 }
@@ -92,6 +93,25 @@ static NSString *SGNowPlayingArtistURI(void){ return SGURIString(SGPlayerState()
         else if(p.row==2) [self textAlert:@"Release date" initial:SGCustomAlbumDateText(_album) onSave:^(NSString*x){ _album[SGCustomAlbumReleaseDate]=x; _album[SGCustomAlbumYear]=@([x substringToIndex:MIN(4,x.length)].integerValue); [t reloadData]; }];
         else { PHPickerConfiguration *cfg=[PHPickerConfiguration new]; cfg.filter=PHPickerFilter.imagesFilter; cfg.selectionLimit=1; PHPickerViewController *pk=[[PHPickerViewController alloc] initWithConfiguration:cfg]; pk.delegate=(id<PHPickerViewControllerDelegate>)self; [self presentViewController:pk animated:YES completion:nil]; }
     } else if(p.section==1){ NSDictionary *tr=SGNowPlayingTrack(); if(tr){ NSMutableArray *a=[[self tracks] mutableCopy]; [a addObject:tr]; _album[SGCustomAlbumTracks]=a; [t reloadData]; } }
+    else if(p.section==2&&p.row<(NSInteger)[self tracks].count){
+        _pickingRow=p.row;
+        UIDocumentPickerViewController *dp=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeAudio] asCopy:YES];
+        dp.delegate=(id<UIDocumentPickerDelegate>)self;
+        [self presentViewController:dp animated:YES completion:nil];
+    }
+}
+- (void)documentPicker:(UIDocumentPickerViewController*)dp didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    NSURL *from=urls.firstObject; NSMutableArray *a=[[self tracks] mutableCopy];
+    if(!from||_pickingRow>=(NSInteger)a.count) return;
+    // A folder of its own per pick, so the file keeps its name and never replaces another.
+    NSString *dir=[[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"customAlbumAudio"] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSString *path=[dir stringByAppendingPathComponent:from.lastPathComponent];
+    NSError *error=nil;
+    if(![NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&error]||![NSFileManager.defaultManager copyItemAtURL:from toURL:[NSURL fileURLWithPath:path] error:&error]){
+        SGLog(@"custom albums: could not copy the audio file: %@",error); return;
+    }
+    NSMutableDictionary *track=[a[(NSUInteger)_pickingRow] mutableCopy]; track[SGCustomTrackLocalPath]=path; a[(NSUInteger)_pickingRow]=track;
+    _album[SGCustomAlbumTracks]=a; [self.tableView reloadData];
 }
 - (void)picker:(PHPickerViewController*)pk didFinishPicking:(NSArray<PHPickerResult*>*)res {
     [pk dismissViewControllerAnimated:YES completion:nil]; if(!res.count) return;
@@ -109,7 +129,7 @@ static NSString *SGNowPlayingArtistURI(void){ return SGURIString(SGPlayerState()
         });
     }];
 }
-- (void)save { NSString *t=[_album[SGCustomAlbumTitle] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; if(!t.length) return; if(![self tracks].count) return; NSMutableDictionary *f=[_album mutableCopy]; f[SGCustomAlbumTitle]=t; if(_orig) SGCustomAlbumReplace(_orig,f); else SGCustomAlbumAdd(f); [self.navigationController popViewControllerAnimated:YES]; }
+- (void)save { NSString *t=[_album[SGCustomAlbumTitle] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; if(!t.length||![self tracks].count){ UIAlertController *w=[UIAlertController alertControllerWithTitle:@"Can't save yet" message:@"Add a title and at least one track." preferredStyle:UIAlertControllerStyleAlert]; [w addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]]; [self presentViewController:w animated:YES completion:nil]; return; } NSMutableDictionary *f=[_album mutableCopy]; f[SGCustomAlbumTitle]=t; if(_orig) SGCustomAlbumReplace(_orig,f); else SGCustomAlbumAdd(f); [self.navigationController popViewControllerAnimated:YES]; }
 @end
 
 UIViewController *SGCustomAlbumsPage(void) { return [SGCustomAlbumsPageController new]; }

@@ -2,7 +2,8 @@
 #import "Settings/SGPage.h"
 NSString *SGCustomAlbumArtistNameFromPage(UIView *page);
 NSString *SGCustomAlbumArtistURIForName(NSString *name);
-void SGCustomAlbumInstallForPage(UIView *page, NSString *uri);
+// uri may be nil: albums are then matched by artist name.
+void SGCustomAlbumInstallForPage(UIView *page, NSString *uri, NSString *name);
 @interface SGCustomAlbumEditorController : SGPage
 - (instancetype)initWithNewAlbum:(NSMutableDictionary *)album;
 - (instancetype)initWithAlbum:(NSDictionary *)album;
