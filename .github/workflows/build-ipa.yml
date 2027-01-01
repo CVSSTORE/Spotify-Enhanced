@@ -6,7 +6,7 @@ on:
       ipa_url:
         description: "Direct link to a decrypted Spotify IPA"
         required: false
-        default: "https://archive.org/download/com.spotify.client_9.1.78_und3fined_202609/com.spotify.client_9.1.78_und3fined.ipa"
+        default: "https://archive.org/download/com.spotify.client-9.1.90-Decrypted/com.spotify.client-9.1.90-Decrypted.ipa"
         type: string
       upload_method:
         description: "Where to put the result"
